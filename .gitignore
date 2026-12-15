@@ -1,0 +1,61 @@
+# Python caches, environments and builds
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+studio-speech/
+*.egg-info/
+/build/
+/dist/
+/dist.tar.gz
+/node.zip
+
+# Tests and development tools
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+node_modules/
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+tokens.json
+*.log
+
+# ComfyUI data at the repository root. Nested models/ contains Python source.
+/models/
+/input/
+/output/
+/temp/
+/user/
+/__studio_manager/
+/downloads/
+*.safetensors
+*.sft
+*.ckpt
+*.gguf
+*.ggml
+*.bin
+*.onnx
+*.onnx_data
+*.pt
+*.pt2
+*.pth
+*.tflite
+
+# Incomplete transfers
+.studio-upload-*
+.studio-download-*
+.studio-archive-*
+*.part
+
+# Editors and OS metadata
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

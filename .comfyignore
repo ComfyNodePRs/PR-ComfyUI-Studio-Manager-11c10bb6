@@ -1,0 +1,23 @@
+# Only ship the plugin, its installation metadata and licenses.
+/*
+!/__init__.py
+!/install.py
+!/prestartup_script.py
+!/pyproject.toml
+!/requirements.txt
+!/LICENSE.txt
+!/jobs/
+!/routes/
+!/speech/
+!/storage/
+!/transfers/
+!/video/
+!/web/
+
+# Also exclude local files when packing without a Git index.
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+.env*
+tokens.json

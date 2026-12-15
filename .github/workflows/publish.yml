@@ -1,0 +1,96 @@
+name: Publish Studio Manager
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-studio-manager-${{ github.event.release.id }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    if: github.repository == 'kuangye-team/ComfyUI-Studio-Manager' && !github.event.release.prerelease && !github.event.release.draft
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check release version
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import os
+          import tomllib
+          from pathlib import Path
+
+          project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+          version = project["version"]
+          tag = os.environ["RELEASE_TAG"]
+          if tag not in (version, f"v{version}", f"release-{version}"):
+              raise SystemExit(f"Release tag {tag!r} does not match project.version {version!r}")
+          print("NODE_ID=" + project["name"])
+          print("VERSION=" + version)
+          PY
+
+      - name: Install Comfy CLI
+        run: |
+          python3 -m venv "$RUNNER_TEMP/comfy-cli"
+          "$RUNNER_TEMP/comfy-cli/bin/python" -m pip install comfy-cli==1.28.0
+          echo "$RUNNER_TEMP/comfy-cli/bin" >> "$GITHUB_PATH"
+
+      - name: Validate and build dist.tar.gz
+        run: |
+          comfy --skip-prompt --no-enable-telemetry node validate
+          comfy --skip-prompt --no-enable-telemetry node pack
+          stage=$(mktemp -d)
+          unzip -q node.zip -d "$stage/ComfyUI-Studio-Manager"
+          test -f "$stage/ComfyUI-Studio-Manager/__init__.py"
+          test -f "$stage/ComfyUI-Studio-Manager/web/studio.js"
+          test -f "$stage/ComfyUI-Studio-Manager/speech/packages.json"
+          tar -czf dist.tar.gz -C "$stage" ComfyUI-Studio-Manager
+
+      - name: Upload dist.tar.gz
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist.tar.gz
+          path: dist.tar.gz
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Attach dist.tar.gz to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          assets=$(gh release view "$RELEASE_TAG" --json assets)
+          if ! jq -e 'any(.assets[]; .name == "dist.tar.gz")' <<< "$assets" >/dev/null; then
+            gh release upload "$RELEASE_TAG" dist.tar.gz
+          fi
+
+      - name: Publish to Comfy Registry
+        env:
+          REGISTRY_ACCESS_TOKEN: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
+        run: |
+          if [[ -z "$REGISTRY_ACCESS_TOKEN" ]]; then
+            echo "::error::Set the repository secret REGISTRY_ACCESS_TOKEN to the Comfy Registry publisher API key."
+            exit 1
+          fi
+          versions=$(curl -fsSL --retry 3 "https://api.comfy.org/nodes/$NODE_ID/versions")
+          if jq -e --arg v "$VERSION" 'any(.[]; .version == $v)' <<< "$versions" >/dev/null; then
+            echo "$NODE_ID $VERSION is already published."
+            exit 0
+          fi
+          comfy --skip-prompt --no-enable-telemetry node publish --token "$REGISTRY_ACCESS_TOKEN"
