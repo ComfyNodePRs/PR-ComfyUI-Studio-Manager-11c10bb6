@@ -99,12 +99,6 @@ python -m unittest discover -s tests
 node --test tests/transfers.test.mjs
 ```
 
-### 版本发布
-
-推送到 `feature-*`、`release-*` 或 `main` 分支、推送标签、提交 PR 或手动运行 [CI](.github/workflows/ci.yml) 时，只做检查，不上传插件或产物。
-
-发布时，先更新 [pyproject.toml](pyproject.toml) 中的 `project.version`，再用对应标签（如 `v1.0.0`）在 GitHub 发布正式版 Release。[发布工作流](.github/workflows/publish.yml) 会对标签指向的提交运行 CI。检查通过后，将 `dist.tar.gz` 上传到该 Release 和 Actions 产物区，并使用仓库密钥 `REGISTRY_ACCESS_TOKEN` 将插件发布到 Comfy Registry。预发布版只运行 CI。
-
 ## 许可证
 
 Studio Manager 使用 [GPL-3.0-only](LICENSE.txt)。[内置的 Breeze 推理代码](speech/breeze_infer/README.md)使用 [Apache-2.0](speech/breeze_infer/LICENSE.txt)。Lucide 图标的 [ISC 许可声明](web/icons.svg)随源文件提供。

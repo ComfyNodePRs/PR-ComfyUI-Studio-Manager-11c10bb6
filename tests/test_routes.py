@@ -113,9 +113,21 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
         core = types.SimpleNamespace(get_config=lambda: {**policy, "other": "private"})
         with patch.dict(sys.modules, {"comfyui_manager.glob.manager_core": core}):
             response = await self.client.get("/studio-manager/instance")
+            self.assertEqual(response.status, 200)
             info = await response.json()
             self.assertEqual(info["manager"], policy)
             self.assertEqual(info["directory"], str(self.base))
+
+    async def test_instance_skips_inaccessible_scene_directories(self):
+        for checks, expected in [
+            ([False, PermissionError()], "standard"),
+            ([PermissionError(), True], "autodl-container"),
+        ]:
+            with self.subTest(scene=expected), patch("studio_manager.routes.instance.Path") as path:
+                path.return_value.is_dir.side_effect = checks
+                response = await self.client.get("/studio-manager/instance")
+                self.assertEqual(response.status, 200)
+                self.assertEqual((await response.json())["scene"], expected)
 
     async def test_instance_scene_uses_directories_with_app_priority(self):
         app = self.base / ".autodl/MiniMax"

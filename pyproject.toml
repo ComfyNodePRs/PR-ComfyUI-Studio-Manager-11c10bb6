@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-studio-manager"
 description = "Manage models and media, generate speech and edit video in ComfyUI."
-version = "1.0.0"
+version = "1.0.1"
 license = "GPL-3.0-only"
 license-files = ["LICENSE.txt"]
 dependencies = [

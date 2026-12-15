@@ -6,6 +6,20 @@ from pathlib import Path
 from .common import endpoint
 
 
+def _scene():
+    for directory, scene in (
+        ("/.autodl/MiniMax", "autodl-app"),
+        ("/root/autodl-tmp", "autodl-container"),
+    ):
+        try:
+            if Path(directory).is_dir():
+                return scene
+        except PermissionError:
+            # A non-root process may not be able to traverse /root.
+            continue
+    return "standard"
+
+
 def register(routes, folder_paths):
     # The data directory can be moved independently with --base-directory.
     directory = str(Path(folder_paths.__file__).resolve().parent)
@@ -13,12 +27,7 @@ def register(routes, folder_paths):
     @routes.get("/studio-manager/instance")
     @endpoint
     async def instance(request):
-        scene = "standard"
-        if Path("/.autodl/MiniMax").is_dir():
-            scene = "autodl-app"
-        elif Path("/root/autodl-tmp").is_dir():
-            scene = "autodl-container"
-        result = {"scene": scene, "directory": directory}
+        result = {"scene": _scene(), "directory": directory}
         # Read only the running Manager's policy. Never import or start it here.
         core = sys.modules.get("comfyui_manager.glob.manager_core")
         if core is not None and hasattr(core, "get_config"):

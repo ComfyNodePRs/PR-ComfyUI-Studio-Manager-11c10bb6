@@ -1,8 +1,9 @@
 name: Publish Studio Manager
+run-name: ${{ github.event.release.tag_name }} · ${{ github.event.action }}
 
 on:
   release:
-    types: [published]
+    types: [published, released]
 
 permissions:
   contents: read
@@ -13,15 +14,24 @@ concurrency:
 
 jobs:
   ci:
+    # Direct stable releases can emit both events. Only use published for pre-releases.
+    if: >-
+      !github.event.release.draft &&
+      ((github.event.action == 'published' && github.event.release.prerelease) ||
+       (github.event.action == 'released' && !github.event.release.prerelease))
     uses: ./.github/workflows/ci.yml
 
   publish:
     needs: ci
-    if: github.repository == 'kuangye-team/ComfyUI-Studio-Manager' && !github.event.release.prerelease && !github.event.release.draft
+    if: github.repository == 'kuangye-team/ComfyUI-Studio-Manager' && needs.ci.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    defaults:
+      run:
+        shell: bash
     env:
+      RELEASE_ID: ${{ github.event.release.id }}
       RELEASE_TAG: ${{ github.event.release.tag_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,7 +70,10 @@ jobs:
           test -f "$stage/ComfyUI-Studio-Manager/__init__.py"
           test -f "$stage/ComfyUI-Studio-Manager/web/studio.js"
           test -f "$stage/ComfyUI-Studio-Manager/speech/packages.json"
-          tar -czf dist.tar.gz -C "$stage" ComfyUI-Studio-Manager
+          # Rebuild the same bytes on retries so we can verify an existing asset.
+          tar --sort=name --mtime="@$(git log -1 --format=%ct)" \
+            --owner=0 --group=0 --numeric-owner \
+            -czf dist.tar.gz -C "$stage" ComfyUI-Studio-Manager
 
       - name: Upload dist.tar.gz
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -71,14 +84,41 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-      - name: Attach dist.tar.gz to the GitHub release
+      - name: Attach and verify dist.tar.gz on GitHub
+        id: asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          assets=$(gh release view "$RELEASE_TAG" --json assets)
-          if ! jq -e 'any(.assets[]; .name == "dist.tar.gz")' <<< "$assets" >/dev/null; then
+          endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          get_release() {
+            gh api "$endpoint" | jq -e --arg tag "$RELEASE_TAG" '
+              if .tag_name == $tag and .draft == false then .
+              else error("Release tag changed or release is now a draft") end'
+          }
+          release=$(get_release)
+          if ! jq -e 'any(.assets[]; .name == "dist.tar.gz")' <<< "$release" >/dev/null; then
             gh release upload "$RELEASE_TAG" dist.tar.gz
+            release=$(get_release)
           fi
+          digest="sha256:$(sha256sum dist.tar.gz | cut -d ' ' -f 1)"
+          if ! jq -e --arg digest "$digest" '
+            any(.assets[]; .name == "dist.tar.gz" and .state == "uploaded" and .digest == $digest)
+          ' <<< "$release" >/dev/null; then
+            echo "::error::The dist.tar.gz release asset is missing, incomplete or has a different SHA-256 digest."
+            exit 1
+          fi
+          jq -r '"prerelease=\(.prerelease)"' <<< "$release" >> "$GITHUB_OUTPUT"
+
+      # GITHUB_TOKEN edits do not start another release workflow. Continue here.
+      - name: Promote the pre-release to a stable release
+        if: steps.asset.outputs.prerelease == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          updated=$(gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F prerelease=false)
+          jq -e --arg tag "$RELEASE_TAG" '
+            .tag_name == $tag and .prerelease == false and .draft == false
+          ' <<< "$updated" >/dev/null
 
       - name: Publish to Comfy Registry
         env:

@@ -99,12 +99,6 @@ python -m unittest discover -s tests
 node --test tests/transfers.test.mjs
 ```
 
-### Releases
-
-[CI](.github/workflows/ci.yml) runs on pushes to `feature-*`, `release-*` and `main`, on tag pushes and on pull requests. You can also run it manually. These checks never publish a package.
-
-To ship a version, update `project.version` in [pyproject.toml](pyproject.toml) and publish a stable GitHub Release with a matching tag, such as `v1.0.0`. The [release workflow](.github/workflows/publish.yml) runs CI on the tagged commit. After the checks pass, it attaches `dist.tar.gz` to the release, uploads it as an Actions artifact and publishes to Comfy Registry using the `REGISTRY_ACCESS_TOKEN` repository secret. Pre-releases run CI only.
-
 ## License
 
 Studio Manager is licensed under [GPL-3.0-only](LICENSE.txt). The [bundled Breeze inference code](speech/breeze_infer/README.md) uses [Apache-2.0](speech/breeze_infer/LICENSE.txt). The Lucide icons carry an [ISC notice](web/icons.svg).
