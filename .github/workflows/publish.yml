@@ -1,136 +1,28 @@
-name: Publish Studio Manager
-run-name: ${{ github.event.release.tag_name }} · ${{ github.event.action }}
-
+name: Publish to Comfy registry
 on:
-  release:
-    types: [published, released]
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "pyproject.toml"
 
 permissions:
-  contents: read
-
-concurrency:
-  group: publish-studio-manager-${{ github.event.release.id }}
-  cancel-in-progress: false
+  issues: write
 
 jobs:
-  ci:
-    # Direct stable releases can emit both events. Only use published for pre-releases.
-    if: >-
-      !github.event.release.draft &&
-      ((github.event.action == 'published' && github.event.release.prerelease) ||
-       (github.event.action == 'released' && !github.event.release.prerelease))
-    uses: ./.github/workflows/ci.yml
-
-  publish:
-    needs: ci
-    if: github.repository == 'kuangye-team/ComfyUI-Studio-Manager' && needs.ci.result == 'success'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    defaults:
-      run:
-        shell: bash
-    env:
-      RELEASE_ID: ${{ github.event.release.id }}
-      RELEASE_TAG: ${{ github.event.release.tag_name }}
+  publish-node:
+    name: Publish Custom Node to registry
+    runs-on: ubuntu-latest
+    if: ${{ github.repository_owner == 'kuangye-team' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out code
+        uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-
-      - name: Check release version
-        run: |
-          python3 - <<'PY' >> "$GITHUB_ENV"
-          import os
-          import tomllib
-          from pathlib import Path
-
-          project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-          version = project["version"]
-          tag = os.environ["RELEASE_TAG"]
-          if tag not in (version, f"v{version}", f"release-{version}"):
-              raise SystemExit(f"Release tag {tag!r} does not match project.version {version!r}")
-          print("NODE_ID=" + project["name"])
-          print("VERSION=" + version)
-          PY
-
-      - name: Install Comfy CLI
-        run: |
-          python3 -m venv "$RUNNER_TEMP/comfy-cli"
-          "$RUNNER_TEMP/comfy-cli/bin/python" -m pip install comfy-cli==1.28.0
-          echo "$RUNNER_TEMP/comfy-cli/bin" >> "$GITHUB_PATH"
-
-      - name: Validate and build dist.tar.gz
-        run: |
-          comfy --skip-prompt --no-enable-telemetry node validate
-          comfy --skip-prompt --no-enable-telemetry node pack
-          stage=$(mktemp -d)
-          unzip -q node.zip -d "$stage/ComfyUI-Studio-Manager"
-          test -f "$stage/ComfyUI-Studio-Manager/__init__.py"
-          test -f "$stage/ComfyUI-Studio-Manager/web/studio.js"
-          test -f "$stage/ComfyUI-Studio-Manager/speech/packages.json"
-          # Rebuild the same bytes on retries so we can verify an existing asset.
-          tar --sort=name --mtime="@$(git log -1 --format=%ct)" \
-            --owner=0 --group=0 --numeric-owner \
-            -czf dist.tar.gz -C "$stage" ComfyUI-Studio-Manager
-
-      - name: Upload dist.tar.gz
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          submodules: true
+      - name: Publish Custom Node
+        uses: Comfy-Org/publish-node-action@v1
         with:
-          name: dist.tar.gz
-          path: dist.tar.gz
-          archive: false
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Attach and verify dist.tar.gz on GitHub
-        id: asset
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
-          get_release() {
-            gh api "$endpoint" | jq -e --arg tag "$RELEASE_TAG" '
-              if .tag_name == $tag and .draft == false then .
-              else error("Release tag changed or release is now a draft") end'
-          }
-          release=$(get_release)
-          if ! jq -e 'any(.assets[]; .name == "dist.tar.gz")' <<< "$release" >/dev/null; then
-            gh release upload "$RELEASE_TAG" dist.tar.gz
-            release=$(get_release)
-          fi
-          digest="sha256:$(sha256sum dist.tar.gz | cut -d ' ' -f 1)"
-          if ! jq -e --arg digest "$digest" '
-            any(.assets[]; .name == "dist.tar.gz" and .state == "uploaded" and .digest == $digest)
-          ' <<< "$release" >/dev/null; then
-            echo "::error::The dist.tar.gz release asset is missing, incomplete or has a different SHA-256 digest."
-            exit 1
-          fi
-          jq -r '"prerelease=\(.prerelease)"' <<< "$release" >> "$GITHUB_OUTPUT"
-
-      # GITHUB_TOKEN edits do not start another release workflow. Continue here.
-      - name: Promote the pre-release to a stable release
-        if: steps.asset.outputs.prerelease == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          updated=$(gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F prerelease=false)
-          jq -e --arg tag "$RELEASE_TAG" '
-            .tag_name == $tag and .prerelease == false and .draft == false
-          ' <<< "$updated" >/dev/null
-
-      - name: Publish to Comfy Registry
-        env:
-          REGISTRY_ACCESS_TOKEN: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
-        run: |
-          if [[ -z "$REGISTRY_ACCESS_TOKEN" ]]; then
-            echo "::error::Set the repository secret REGISTRY_ACCESS_TOKEN to the Comfy Registry publisher API key."
-            exit 1
-          fi
-          versions=$(curl -fsSL --retry 3 "https://api.comfy.org/nodes/$NODE_ID/versions")
-          if jq -e --arg v "$VERSION" 'any(.[]; .version == $v)' <<< "$versions" >/dev/null; then
-            echo "$NODE_ID $VERSION is already published."
-            exit 0
-          fi
-          comfy --skip-prompt --no-enable-telemetry node publish --token "$REGISTRY_ACCESS_TOKEN"
+          ## Add your own personal access token to your Github Repository secrets and reference it here.
+          personal_access_token: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
